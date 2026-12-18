@@ -88,7 +88,8 @@ export const isPaused = () => paused;
 export function soon(ms = 4000) { if (!cfg) return; clearTimeout(timer); timer = setTimeout(sync, ms); }
 export function now() { paused = false; return sync(); }
 
-const SONG = ['id', 'title', 'artist', 'album', 'albumArtist', 'genre', 'track', 'disc', 'year', 'lyrics', 'cover', 'dur', 'size', 'file', 'added', 'plays', 'last', 'fav', 'mod'];
+const SONG = ['id', 'title', 'artist', 'album', 'albumArtist', 'composer', 'genre', 'track', 'disc', 'year', 'lyrics', 'cover', 'dur', 'size', 'file', 'added', 'plays', 'last', 'fav', 'mod', 'peaks'];
+const FORMAT = 2; // 1: Dhunn 1.x. Older apps refuse newer files instead of dropping fields they don't know.
 const LIST = ['id', 'name', 'ids', 'created', 'mod'];
 const only = (o, ks) => Object.fromEntries(ks.map(k => [k, o[k]]));
 const zip = async s => new Blob([await new Response(new Blob([s]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer()], { type: 'application/gzip' });
@@ -113,10 +114,12 @@ async function merge(r) {
     seen.set(x.id, x);
     let s = H.songs.get(x.id);
     if (!s && twin.has(k(x))) { await H.rekey(twin.get(k(x)), x.id); s = H.songs.get(x.id); }
-    if (!s) { s = { ...only(x, SONG), cloud: 1 }; H.songs.set(s.id, s); puts.songs.push(s); continue; }
+    if (!s) { s = { composer: '', ...only(x, SONG), cloud: 1 }; H.songs.set(s.id, s); puts.songs.push(s); continue; }
     const plays = Math.max(s.plays || 0, x.plays || 0), last = Math.max(s.last || 0, x.last || 0);
-    if ((x.mod || 0) > (s.mod || 0)) { Object.assign(s, only(x, SONG), { plays, last, cloud: 1 }); puts.songs.push(s); }
-    else if (!s.cloud || plays !== s.plays) { Object.assign(s, { plays, last, cloud: 1 }); puts.songs.push(s); }
+    const peaks = s.peaks || x.peaks || '';
+    if ((x.mod || 0) > (s.mod || 0)) { Object.assign(s, only(x, SONG), { plays, last, peaks, cloud: 1 }); puts.songs.push(s); }
+    else if (!s.cloud || plays !== s.plays || peaks !== (s.peaks || '')) { Object.assign(s, { plays, last, peaks, cloud: 1 }); puts.songs.push(s); }
+    if (s.peaks && !x.peaks) differs = true; // a waveform measured here is shared with the other devices
     if ((s.mod || 0) > (x.mod || 0) || s.plays > (x.plays || 0)) differs = true;
   }
   for (const s of H.songs.values()) if (s.cloud && !seen.has(s.id)) differs = true;
@@ -137,13 +140,13 @@ async function pull() {
   if (r.status === 404) return { data: { songs: [], playlists: [], gone: {}, tints: {} }, fresh: true };
   const tag = r.headers.get('etag');
   let data; try { data = await unzip(await r.blob()); } catch { throw new Error('The online library file is damaged. Nothing was changed on this device.'); }
-  if (data.app !== 'dhunn' || data.format > 1) throw new Error('The online library was written by a newer version of Dhunn. Update this one first.');
+  if (data.app !== 'dhunn' || data.format > FORMAT) throw new Error('The online library was written by a newer version of Dhunn. Update this one first.');
   return { data, tag };
 }
 async function push() {
   const songs = [...H.songs.values()].filter(s => s.cloud), tints = {};
   songs.forEach(s => { const c = H.covers.get(s.cover); if (c) tints[c.id] = c.tint; });
-  const body = await zip(JSON.stringify({ app: 'dhunn', format: 1, songs: songs.map(s => only(s, SONG)), playlists: [...H.lists.values()].map(l => only(l, LIST)), gone, tints }));
+  const body = await zip(JSON.stringify({ app: 'dhunn', format: FORMAT, songs: songs.map(s => only(s, SONG)), playlists: [...H.lists.values()].map(l => only(l, LIST)), gone, tints }));
   const r = await call('PUT', 'library.json.gz', { body }); etag = r.headers.get('etag');
 }
 
@@ -171,7 +174,7 @@ export async function sync() {
       await pool(missing, 4, async id => {
         const [a, b] = await Promise.all([call('GET', `covers/${id}.jpg`, { ok: [404] }), call('GET', `covers/${id}-s.jpg`, { ok: [404] })]);
         if (!a.ok || !b.ok) return;
-        const c = { id, full: await a.blob(), thumb: await b.blob(), tint: tints[id] || '188 45%', up: 1 };
+        const c = { id, full: await a.blob(), thumb: await b.blob(), tint: typeof tints[id] === 'object' ? tints[id] : { h: 78, c: 0.05, old: 1 }, up: 1 };
         await store.write({ covers: [c] }); H.covers.set(id, c);
       });
       if (missing.length) H.changed();
@@ -218,7 +221,7 @@ export async function sync() {
 }
 // With an unchanged online copy, only upload ours if something here changed since the last upload.
 let lastPush = 0;
-function stale() { return [...H.songs.values()].some(s => s.cloud && Math.max(s.mod || 0, s.last || 0) > lastPush) || [...H.lists.values()].some(l => (l.mod || 0) > lastPush) || Object.values(gone).some(t => t > lastPush); }
+function stale() { return [...H.songs.values()].some(s => s.cloud && Math.max(s.mod || 0, s.last || 0, s.pk || 0) > lastPush) || [...H.lists.values()].some(l => (l.mod || 0) > lastPush) || Object.values(gone).some(t => t > lastPush); }
 
 export async function coverUp(id) {
   const c = H.covers.get(id); if (!c || c.up) return;

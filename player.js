@@ -4,10 +4,14 @@ import * as store from './store.js';
 
 export const audio = new Audio();
 audio.preload = 'auto';
-export const q = { ids: [], i: -1, base: null, shuffle: false, repeat: 'off' };
+audio.setAttribute('x-webkit-airplay', 'allow');
+audio.hidden = true;
+document.body.append(audio);
+// ctx: where the queue came from, shown as "Playing from …" ({ name, href })
+export const q = { ids: [], i: -1, base: null, shuffle: false, repeat: 'off', ctx: null };
 export const sleep = { at: 0, end: false };
 
-let lib = new Map(), emit = () => {}, coverFor = async () => null, source = async () => null, ready = () => true, ahead = async () => null;
+let lib = new Map(), emit = () => {}, coverFor = async () => null, source = async () => null, ready = () => true, ahead = async () => null, order = ids => ids;
 let cur = { id: null, url: null }, next = { id: null, url: null };
 let token = 0, heard = 0, counted = false, lastT = 0, startAt = 0, retried = null, unlocked = false, saved = 0, fails = 0, artFor = null, artUrl = null;
 
@@ -19,8 +23,9 @@ export const isPlaying = () => !audio.paused && !!cur.url && audio.src === cur.u
 export const duration = () => (audio.src === cur.url && Number.isFinite(audio.duration) && audio.duration) || current()?.dur || 0;
 export const position = () => (audio.src === cur.url ? startAt || audio.currentTime : startAt);
 
-// source(id) → link to play; ready(id) → can it play right now; ahead(id) → the whole file, fetched early for streamed songs
-export function init(songs, onEvent, o) { lib = songs; emit = onEvent; coverFor = o.cover; source = o.source; ready = o.ready; ahead = o.ahead; }
+// source(id) → link to play; ready(id) → can it play right now; ahead(id) → the whole file, fetched early for streamed songs;
+// order(ids) → shuffled ids
+export function init(songs, onEvent, o) { lib = songs; emit = onEvent; coverFor = o.cover; source = o.source; ready = o.ready; ahead = o.ahead; order = o.order || order; }
 
 function unlock() {
   if (unlocked) return;
@@ -31,10 +36,19 @@ function unlock() {
 }
 
 
+// Reports listening time since the last report, for the listening log.
+let logged = 0;
+export function flush() {
+  const song = lib.get(cur.id), s = heard - logged;
+  if (song && s >= 3) emit('listened', song, Math.round(s));
+  logged = heard;
+}
+
 async function load(autoplay, at = 0) {
+  flush();
   const song = current(), t = ++token;
   if (!song) return stop();
-  heard = 0; counted = false; lastT = at; startAt = at;
+  heard = 0; logged = 0; counted = false; lastT = at; startAt = at;
   emit('song');
   if (next.id === song.id && next.url) { swap(next); next = { id: null, url: null }; }
   else {
@@ -109,14 +123,14 @@ function giveUp(song) {
   if (nextIndex() >= 0 && ++fails < 5) skip(); else { audio.pause(); emit('state'); }
 }
 
-export function start(ids, i = 0, shuffle = q.shuffle) {
+export function start(ids, i = 0, shuffle = q.shuffle, ctx = null) {
   if (!ids.length) return;
   unlock();
-  q.shuffle = shuffle;
+  q.shuffle = shuffle; q.ctx = ctx;
   if (shuffle) {
     q.base = [...ids];
-    const first = i < 0 ? ids[Math.floor(Math.random() * ids.length)] : ids[i];
-    q.ids = [first, ...mix(ids.filter(x => x !== first))]; q.i = 0;
+    const first = i < 0 ? order(ids)[0] : ids[i];
+    q.ids = [first, ...order(ids.filter(x => x !== first))]; q.i = 0;
   } else { q.base = null; q.ids = [...ids]; q.i = Math.max(0, i); }
   retried = null;
   load(true);
@@ -138,15 +152,10 @@ export function seek(s) {
   lastT = s; pos(); emit('time'); save();
 }
 
-function mix(a) {
-  a = [...a];
-  for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
-  return a;
-}
 export function setShuffle(on) {
   const id = q.ids[q.i]; q.shuffle = on;
   if (id) {
-    if (on) { q.base = [...q.ids]; q.ids = [id, ...mix(q.ids.filter((_, k) => k !== q.i))]; q.i = 0; }
+    if (on) { q.base = [...q.ids]; q.ids = [id, ...order(q.ids.filter((_, k) => k !== q.i))]; q.i = 0; }
     else if (q.base) { q.ids = q.base; q.base = null; q.i = Math.max(0, q.ids.indexOf(id)); }
   }
   changed();
@@ -170,6 +179,12 @@ export function dropAt(i) {
   changed();
 }
 export function reorder(ids, i) { q.ids = ids; q.i = i; changed(); }
+export function clearUpcoming() {
+  const keep = new Set(q.ids.slice(0, q.i + 1));
+  q.ids = q.ids.slice(0, q.i + 1);
+  if (q.base) q.base = q.base.filter(x => keep.has(x));
+  changed();
+}
 
 // Called after songs are deleted from the library.
 export function forget(gone) {
@@ -183,10 +198,11 @@ export function forget(gone) {
   if (q.i < 0) stop(); else load(run);
 }
 export function stop() {
+  flush();
   token++; audio.pause(); audio.removeAttribute('src'); audio.load();
   for (const x of [cur, next]) if (x.url) URL.revokeObjectURL(x.url);
   cur = { id: null, url: null }; next = { id: null, url: null };
-  q.ids = []; q.base = null; q.i = -1; startAt = 0;
+  q.ids = []; q.base = null; q.i = -1; q.ctx = null; startAt = 0;
   if ('mediaSession' in navigator) navigator.mediaSession.metadata = null;
   save(); emit('song');
 }
@@ -213,6 +229,7 @@ audio.addEventListener('timeupdate', () => {
 });
 audio.addEventListener('ended', () => {
   if (audio.src !== cur.url) return;
+  flush();
   if (sleep.end) {
     sleep.end = false;
     const j = nextIndex();
@@ -225,24 +242,24 @@ audio.addEventListener('ended', () => {
 for (const ev of ['play', 'pause', 'playing']) audio.addEventListener(ev, () => {
   if (audio.src !== cur.url) return;
   if ('mediaSession' in navigator) navigator.mediaSession.playbackState = audio.paused ? 'paused' : 'playing';
-  if (ev === 'pause') save();
+  if (ev === 'pause') { save(); flush(); }
   pos(); emit('state');
 });
 audio.addEventListener('error', () => { if (cur.url && audio.src === cur.url) reload(!audio.paused); });
 
 function save() {
   saved = Date.now();
-  store.setKv('queue', { ids: q.ids, i: q.i, base: q.base, shuffle: q.shuffle, repeat: q.repeat, pos: position() }).catch(() => {});
+  store.setKv('queue', { ids: q.ids, i: q.i, base: q.base, shuffle: q.shuffle, repeat: q.repeat, ctx: q.ctx, pos: position() }).catch(() => {});
 }
-addEventListener('pagehide', save);
-document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
+addEventListener('pagehide', () => { save(); flush(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { save(); flush(); } });
 
 export async function restore() {
   const s = await store.get('kv', 'queue');
   if (!s) return;
   const id = s.ids[s.i], ok = x => lib.has(x);
   const before = s.ids.slice(0, Math.max(0, s.i)).filter(ok).length;
-  Object.assign(q, { ids: s.ids.filter(ok), base: s.base?.filter(ok) || null, shuffle: s.shuffle, repeat: s.repeat });
+  Object.assign(q, { ids: s.ids.filter(ok), base: s.base?.filter(ok) || null, shuffle: s.shuffle, repeat: s.repeat, ctx: s.ctx || null });
   q.i = q.ids.length ? Math.min(before, q.ids.length - 1) : -1;
   if (q.i >= 0) await load(false, ok(id) ? s.pos || 0 : 0);
 }
@@ -272,3 +289,8 @@ if ('mediaSession' in navigator) {
   on('seekto', e => seek(e.seekTime));
 }
 if ('audioSession' in navigator) try { navigator.audioSession.type = 'playback'; } catch { /* not supported */ }
+
+// AirPlay and other outputs (Safari only).
+export let outputs = false;
+audio.addEventListener('webkitplaybacktargetavailabilitychanged', e => { outputs = e.availability === 'available'; emit('outputs'); });
+export const chooseOutput = () => audio.webkitShowPlaybackTargetPicker?.();

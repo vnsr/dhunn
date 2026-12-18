@@ -42,7 +42,7 @@ function afterNull(b, o, enc) {
 const ID3 = {
   TIT2: 'title', TT2: 'title', TPE1: 'artist', TP1: 'artist', TPE2: 'albumArtist', TP2: 'albumArtist',
   TALB: 'album', TAL: 'album', TCON: 'genre', TCO: 'genre', TRCK: 'track', TRK: 'track', TPOS: 'disc', TPA: 'disc',
-  TYER: 'year', TYE: 'year', TDRC: 'year',
+  TYER: 'year', TYE: 'year', TDRC: 'year', TCOM: 'composer', TCM: 'composer',
 };
 
 function id3v2(b) {
@@ -123,7 +123,7 @@ function mp4(b) {
   const meta = udta && atom(b, udta.start, udta.end, 'meta');
   const ilst = meta && (atom(b, meta.start + 4, meta.end, 'ilst') || atom(b, meta.start, meta.end, 'ilst'));
   if (!ilst) return t;
-  const map = { '\xa9nam': 'title', '\xa9ART': 'artist', 'aART': 'albumArtist', '\xa9alb': 'album', '\xa9gen': 'genre', '\xa9day': 'year', '\xa9lyr': 'lyrics' };
+  const map = { '\xa9nam': 'title', '\xa9ART': 'artist', 'aART': 'albumArtist', '\xa9alb': 'album', '\xa9gen': 'genre', '\xa9day': 'year', '\xa9lyr': 'lyrics', '\xa9wrt': 'composer' };
   for (const it of atoms(b, ilst.start, ilst.end)) {
     const d = atom(b, it.start, it.end, 'data');
     if (!d) continue;
@@ -140,7 +140,7 @@ function vorbis(b) {
   const t = {};
   let o = 4 + u32le(b, 0);
   const n = u32le(b, o); o += 4;
-  const map = { TITLE: 'title', ARTIST: 'artist', ALBUMARTIST: 'albumArtist', 'ALBUM ARTIST': 'albumArtist', ALBUM: 'album', GENRE: 'genre', DATE: 'year', YEAR: 'year', TRACKNUMBER: 'track', DISCNUMBER: 'disc', LYRICS: 'lyrics', UNSYNCEDLYRICS: 'lyrics' };
+  const map = { TITLE: 'title', ARTIST: 'artist', ALBUMARTIST: 'albumArtist', 'ALBUM ARTIST': 'albumArtist', ALBUM: 'album', GENRE: 'genre', DATE: 'year', YEAR: 'year', TRACKNUMBER: 'track', DISCNUMBER: 'disc', LYRICS: 'lyrics', UNSYNCEDLYRICS: 'lyrics', COMPOSER: 'composer' };
   for (let i = 0; i < n && o + 4 <= b.length; i++) {
     const len = u32le(b, o); o += 4;
     if (o + len > b.length) break;
@@ -151,7 +151,7 @@ function vorbis(b) {
       try { t.picture ||= flacPicture(Uint8Array.from(atob(v), c => c.charCodeAt(0))); } catch { /* unreadable cover */ }
     } else if (map[k] && v) {
       const f = map[k];
-      t[f] = t[f] && (f === 'artist' || f === 'genre') ? t[f] + ', ' + v : t[f] || v;
+      t[f] = t[f] && (f === 'artist' || f === 'genre' || f === 'composer') ? t[f] + ', ' + v : t[f] || v;
     }
   }
   return t;
@@ -248,6 +248,7 @@ export function readTags(b, name) {
     album: t.album || old.album || '',
     albumArtist: t.albumArtist || '',
     genre: t.genre || '',
+    composer: t.composer || '',
     track: num(t.track || old.track || fn.track),
     disc: num(t.disc),
     year: year(t.year || old.year),

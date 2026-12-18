@@ -2,6 +2,8 @@
 
 A private music player for songs you own. It installs on the iPhone Home Screen, plays without internet, and can keep the full collection in your own online storage.
 
+The interface takes its colour from the artwork of the song that is playing.
+
 **Never put music files or storage keys in this repository.** It is public. Music is added inside the app.
 
 ## 1. Put the app online
@@ -27,10 +29,23 @@ These steps use Cloudflare R2. Any S3-compatible service that lets you set a COR
 
 Repeat step 6 on each device. For a large collection, open Dhunn on a computer, connect it, and use Add a whole folder. The songs then appear on the phone.
 
-## How it works day to day
+## What it does
+
+- **Home, Search, Library.** Home has daily mixes (by decade and by singer), recently added albums and your most played songs. Library has playlists, albums, artists, composers and all songs, with an A–Z index on long lists.
+- **Search** forgives spelling: "pyar" finds "Pyaar", "diwana" finds "Deewana", and Latin letters find titles written in Hindi or Gujarati script. It also searches lyrics.
+- **Radio** from any song, artist or composer builds a queue from your own library. Shuffle avoids the same singer twice in a row.
+- **Player.** The seek bar shows the song's real waveform. Swipe the cover sideways to change song, pull down to close. Lyrics scroll in time when they include timings.
+- **Gestures in lists.** Swipe a song right to play it next, left to add it to the queue, hold it for its menu.
+- **Lyrics** come from the file, from an `.lrc` file with the same name, from pasting them in, or from LRCLIB (lrclib.net), a free lyrics database. Looking them up sends only the song title, artist, album and length. Automatic lookup is off until you switch it on in Settings.
+- **Playlist import** reads Spotify's own data download (`Playlist1.json`, `YourLibrary.json`), Exportify CSV files and M3U playlists. Songs are matched with your library, and you can copy a list of the ones you don't have.
+- **Listening stats**, kept on each device: time listened, top artists and songs, time of day, decades.
+- **Drive mode** with three large buttons, keeping the screen on. **AirPlay** from the player where Safari offers it.
+- **Edit several songs at once**: select songs in Library, then Edit.
+
+## How online storage works day to day
 
 - **Keep on this device** on an album, playlist or list downloads it. Songs added to that playlist later download too. Songs on the device carry a small arrow.
-- **Offline** in the library shows only what is on this device.
+- **On device** in the library shows only what is on this device.
 - Songs you add on a device stay there and are also uploaded. Uploads and downloads run only while Dhunn is open on screen.
 - **Remove from this device** frees space. **Delete everywhere** also deletes the online copy.
 - Playlists, favourites and edits sync between devices. If two devices change the same playlist before syncing, the later change wins.
@@ -43,8 +58,14 @@ Repeat step 6 on each device. For a large collection, open Dhunn on a computer, 
 - If a phone is lost, delete its token in Cloudflare. Use a separate token per device so you can do this without disturbing the others.
 - Files are encrypted in transit and by the provider at rest, but not end to end. The provider could technically read them.
 
-## Releasing a change
+## Updates
 
-Raise `VERSION` in both `sw.js` and `app.js`. Installed copies then offer an update.
+When a new version is published, the installed app shows "A new version of Dhunn is ready". Tap Update. Your music, playlists and history stay. To release a change, raise `VERSION` in both `sw.js` and `app.js`.
 
-The typeface is Anek Latin, under the SIL Open Font License (`fonts/OFL.txt`).
+## Known limits
+
+- No gapless playback or crossfade: iPhone web apps cannot fade audio reliably.
+- Uploads and downloads only run while the app is open.
+- No CarPlay browsing, Siri or Home Screen widgets. Lock-screen and car play/skip controls work.
+
+The typefaces are Anek Latin, Anek Devanagari and Anek Gujarati, under the SIL Open Font License (`fonts/OFL.txt`).
