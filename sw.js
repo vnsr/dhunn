@@ -1,5 +1,5 @@
 // Raise VERSION (here and in app.js) with every release so installed copies pick up the new files.
-const VERSION = '2.0.0';
+const VERSION = '2.0.2';
 const CACHE = 'dhunn-' + VERSION;
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'store.js', 'player.js', 'tags.js', 'cloud.js', 'lib.js', 'search.js', 'mixes.js',
   'palette.js', 'wave.js', 'lyrics.js', 'importers.js', 'manifest.webmanifest', 'fonts/anek-latin.woff2', 'fonts/anek-latin-ext.woff2',

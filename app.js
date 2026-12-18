@@ -10,7 +10,7 @@ import * as W from './wave.js';
 import * as Lyr from './lyrics.js';
 import { parse as parsePlaylist, match as matchTracks } from './importers.js';
 
-const VERSION = '2.0.0';
+const VERSION = '2.0.2';
 self.DHUNN_VERSION = VERSION;
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -60,7 +60,7 @@ const go = (act, ic, label, c = '', data = '') => `<button class="go ${c}" data-
 /* ---------- state ---------- */
 const songs = new Map(), covers = new Map(), lists = new Map();
 let ix = buildIndex([]);
-const set = { theme: 'dark', sort: 'title', albumSort: 'name', libTab: 'playlists', here: false, lyricsAuto: false };
+const set = { backdrop: 'art', theme: 'dark', sort: 'title', albumSort: 'name', libTab: 'playlists', here: false, lyricsAuto: false };
 let recents = [], searches = [], monthPlays = new Map();
 let query = '', picked = null, reordering = false, panel = 'cover', job = null, statRange = 'month', allResults = false;
 const index = () => { ix = buildIndex([...songs.values()]); mixCache = null; };
@@ -89,7 +89,19 @@ function tintFor(o) {
   const t = o.cover && covers.get(o.cover)?.tint;
   return t && typeof t === 'object' && !t.old ? t : sleeve(nameOf(o)).tint;
 }
-const img = (o, cls = '', full) => `<img class="art ${cls}" src="${art(o, full)}" alt="" loading="lazy" decoding="async" draggable="false">`;
+const img = (o, cls = '', full) => `<img class="art ${cls}" src="${art(o, full)}" alt="" decoding="async" draggable="false"${o.cover ? ` data-c="${o.cover}" data-fb="${sleeve(nameOf(o)).url}"${full ? ' data-full="1"' : ''}` : ''}>`;
+// iPhone Safari sometimes loses pictures kept in the app's database. Read the picture again; if that fails too, draw a sleeve.
+document.addEventListener('error', async e => {
+  const el = e.target; if (el.tagName !== 'IMG' || !el.dataset.c || el.dataset.tried) return;
+  el.dataset.tried = 1;
+  const c = covers.get(el.dataset.c), full = !!el.dataset.full;
+  try {
+    const b = await (full ? c.full : c.thumb).arrayBuffer();
+    const url = URL.createObjectURL(new Blob([b], { type: 'image/jpeg' }));
+    if (full) c.fullUrl = url; else c.thumbUrl = url;
+    el.src = url;
+  } catch { el.src = el.dataset.fb || sleeve('').url; }
+}, true);
 
 async function pixels(src, px) {
   const im = new Image(); im.src = src; await im.decode();
@@ -121,12 +133,55 @@ async function retint() {
   }
 }
 
-let tint = GOLD;
-const isDark = () => set.theme === 'dark' || (set.theme === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
+let tint = GOLD, photo = null; // photo: { url, tint } for a background picture of your own
+const SPACE = { h: 272, c: 0.13 };
+const isDark = () => set.backdrop === 'space' || set.theme === 'dark' || (set.theme === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
+// Background: the artwork colour of what is playing, a field of stars, or a photo of your own.
+function backdrop() {
+  const b = $('#backdrop'), kind = set.backdrop === 'photo' && !photo ? 'art' : set.backdrop;
+  document.documentElement.dataset.backdrop = kind;
+  b.style.backgroundImage = kind === 'space' ? `url(${stars()})` : kind === 'photo' ? `url(${photo.url})` : '';
+}
+let starUrl = '';
+function stars() {
+  if (starUrl) return starUrl;
+  const c = document.createElement('canvas'); c.width = 900; c.height = 1600;
+  const g = c.getContext('2d'), rand = (() => { let a = 7; return () => ((a = Math.imul(a ^ (a >>> 15), 2246822507) + 0x9e3779b9 | 0) >>> 0) / 4294967296; })();
+  const neb = (x, y, r, col) => { const gr = g.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, col); gr.addColorStop(1, 'transparent'); g.fillStyle = gr; g.fillRect(0, 0, 900, 1600); };
+  g.fillStyle = '#07060f'; g.fillRect(0, 0, 900, 1600);
+  neb(180, 380, 520, 'rgba(98, 60, 190, .38)'); neb(760, 1100, 600, 'rgba(30, 90, 170, .32)'); neb(520, 1500, 420, 'rgba(170, 60, 140, .22)');
+  for (let i = 0; i < 900; i++) {
+    const x = rand() * 900, y = rand() * 1600, r = rand() < 0.94 ? rand() * 0.9 + 0.3 : rand() * 1.6 + 1;
+    g.globalAlpha = 0.35 + rand() * 0.65; g.fillStyle = rand() < 0.15 ? '#cfd8ff' : rand() < 0.1 ? '#ffe3c4' : '#ffffff';
+    g.beginPath(); g.arc(x, y, r, 0, 7); g.fill();
+  }
+  return (starUrl = c.toDataURL('image/jpeg', 0.86));
+}
+async function loadPhoto() {
+  const p = await store.get('kv', 'photo');
+  if (p?.data) photo = { url: URL.createObjectURL(new Blob([p.data], { type: 'image/jpeg' })), tint: p.tint };
+}
+async function setPhoto(f) {
+  const url = URL.createObjectURL(f);
+  try {
+    const im = new Image(); im.src = url; await im.decode();
+    const k = Math.min(1, 1600 / Math.max(im.naturalWidth, im.naturalHeight)), c = document.createElement('canvas');
+    c.width = Math.round(im.naturalWidth * k); c.height = Math.round(im.naturalHeight * k); c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+    const blob = await new Promise(ok => c.toBlob(ok, 'image/jpeg', 0.85)), data = await blob.arrayBuffer();
+    const t = tintOf((await pixels(url, 16)).getContext('2d').getImageData(0, 0, 16, 16).data);
+    await store.setKv('photo', { data, tint: t }); // kept as bytes: iPhone Safari can lose stored picture files
+    if (photo) URL.revokeObjectURL(photo.url);
+    photo = { url: URL.createObjectURL(new Blob([data], { type: 'image/jpeg' })), tint: t };
+    set.backdrop = 'photo'; saveSet(); backdrop(); paint(); render();
+  } catch { toast('That picture could not be read'); } finally { URL.revokeObjectURL(url); }
+}
 // The whole interface takes its colour from the artwork of what is playing.
 function paint(t = tint) {
   tint = t;
   const p = palette(t, isDark()), r = document.documentElement;
+  // With a starfield or a photo, surfaces take the background's colour; buttons still follow the music.
+  const base = set.backdrop === 'space' ? SPACE : set.backdrop === 'photo' && photo ? photo.tint : null;
+  if (base) { const q = palette(base, isDark()); for (const k of ['bg', 'raised', 'high', 'line', 'text', 'soft', 'faint', 'glass']) p[k] = q[k]; }
   for (const [k, v] of Object.entries(p)) r.style.setProperty('--' + k, v);
   const was = r.dataset.theme; r.dataset.theme = isDark() ? 'dark' : 'light';
   $('meta[name=theme-color]').content = p.bg;
@@ -245,7 +300,7 @@ const line = (href, pic, name, sub) => `<a class="row link" href="${href}"><div 
 function mosaic(list, cls = '') {
   const cs = [...new Set(list.map(s => s.cover).filter(Boolean))].slice(0, 4);
   if (cs.length < 4) return img(list.find(s => s.cover) || list[0] || { name: '' }, cls);
-  return `<span class="art mosaic ${cls}">${cs.map(c => `<img src="${coverUrl(c)}" alt="" draggable="false">`).join('')}</span>`;
+  return `<span class="art mosaic ${cls}">${cs.map(c => `<img src="${coverUrl(c)}" data-c="${c}" data-fb="${sleeve(c).url}" alt="" draggable="false">`).join('')}</span>`;
 }
 const listSongs = l => l.ids.map(i => songs.get(i)).filter(Boolean);
 const blank = (h, p, b = '') => `<div class="blank"><h2>${h}</h2><p>${p}</p>${b}</div>`;
@@ -473,7 +528,9 @@ function settingsBody() {
       : `<p>Keep your whole collection in your own private storage, stream it on any of your devices, and choose what stays on each one.</p><div class="menu"><button data-act="cloud">${icon('cloud')}Connect online storage</button></div>`}</section>
     <section class="group"><h2>Playlists</h2><p>Bring playlists over from Spotify (its data download or an Exportify file) or from M3U files. Songs are matched with your library, and you get a list of the ones you don't have yet.</p><div class="menu"><button data-act="importlists">${icon('import')}Import playlists</button></div></section>
     <section class="group"><h2>Lyrics</h2><div class="menu">${sw('lyricsauto', set.lyricsAuto, 'Look up lyrics automatically', 'When a song without lyrics plays, its title and artist are sent to LRCLIB, a free lyrics database.')}</div></section>
-    <section class="group"><h2>Appearance</h2><div class="seg" role="radiogroup" aria-label="Appearance">${theme('dark', 'Dark')}${theme('light', 'Light')}${theme('auto', 'Match phone')}</div><p class="fine">Colours follow the artwork of the song that is playing.</p></section>
+    <section class="group"><h2>Appearance</h2><p class="fine">Background</p><div class="seg" role="radiogroup" aria-label="Background">${[['art', 'Artwork colour'], ['space', 'Space'], ['photo', 'Your photo']].map(([v, t]) => `<button role="radio" aria-checked="${set.backdrop === v}" data-act="backdrop" data-b="${v}">${t}</button>`).join('')}</div>
+      ${set.backdrop === 'photo' && photo ? `<div class="menu"><button data-act="pickphoto">${icon('edit')}<span>Choose another photo</span></button></div>` : ''}
+      ${set.backdrop === 'space' ? '' : `<p class="fine">Light or dark</p><div class="seg" role="radiogroup" aria-label="Light or dark">${theme('dark', 'Dark')}${theme('light', 'Light')}${theme('auto', 'Match phone')}</div>`}<p class="fine">Buttons and highlights follow the artwork of the song that is playing.</p></section>
     <section class="group"><h2>Backup</h2><p>A small file with your playlists, favourites, play counts, lyrics and edits. The music itself is not in it, so keep your original files too.</p><div class="menu"><button data-act="backup">${icon('share')}Save a backup</button><button data-act="restore">${icon('import')}Restore from a backup</button></div></section>
     <section class="group"><h2>Good to know</h2><p>Deleting Dhunn from the Home Screen deletes its copy of your music on this device. ${C.connected() ? 'Your online storage is not affected.' : 'Songs are never uploaded unless you connect online storage.'}</p>
       <p>Swipe a song right to play it next, left to add it to the queue, or hold it for more. Swipe the player or the bar at the bottom sideways to change song.</p>
@@ -1063,6 +1120,8 @@ const A = {
   sleep() { sheet(`<h2>Stop the music</h2><div class="menu">${[15, 30, 45, 60, 90].map(m => item('sleepin', '', `In ${m} minutes`, `data-m="${m}"`)).join('')}${item('sleepin', '', 'At the end of this song', 'data-m="end"')}${P.sleep.at || P.sleep.end ? item('sleepin', 'x', 'Turn off the timer', 'data-m="0"') : ''}</div>`); },
   sleepin(e) { closeSheet(); P.setSleep(e.m === 'end' ? 'end' : +e.m); toast(e.m === 'end' ? 'Stops after this song' : +e.m ? `Stops in ${e.m} minutes` : 'Timer off'); },
   theme(e) { set.theme = e.t; saveSet(); paint(); render(); },
+  backdrop(e) { if (e.b === 'photo' && !photo) return $('#pickbg').click(); set.backdrop = e.b; saveSet(); backdrop(); paint(); render(); },
+  pickphoto() { $('#pickbg').click(); },
   lyricsauto(e, el) { set.lyricsAuto = !set.lyricsAuto; saveSet(); el.setAttribute('aria-checked', set.lyricsAuto); if (set.lyricsAuto) autoLyrics(P.current()); },
   async findlyrics(e) {
     closeSheet(); const s = songs.get(e.id); toast('Looking for lyrics…');
@@ -1074,7 +1133,7 @@ const A = {
   wipe() {
     ask('Delete everything on this device?', `This removes ${count(songs.size, 'song')}, your playlists and your listening history from this device. ${C.connected() ? 'Your online storage keeps its copy.' : 'It cannot be undone.'}`, 'Delete everything', async () => {
       P.stop(); await C.disconnect(); await store.wipe(); C.local.clear(); C.pins.clear(); for (const k in C.gone) delete C.gone[k];
-      songs.clear(); covers.clear(); lists.clear(); recents = []; searches = []; monthPlays.clear(); index(); paint(GOLD); location.hash = '#home'; render(); toast('Everything was deleted');
+      photo = null; set.backdrop = 'art'; backdrop(); songs.clear(); covers.clear(); lists.clear(); recents = []; searches = []; monthPlays.clear(); index(); paint(GOLD); location.hash = '#home'; render(); toast('Everything was deleted');
     });
   },
   no: closeSheet,
@@ -1188,7 +1247,7 @@ document.addEventListener('keydown', e => {
   else if (e.key === '/' && !$('#sheet').open) { e.preventDefault(); if (P_().open) P_().close(); location.hash = '#search'; setTimeout(() => $('#q')?.focus(), 60); }
 });
 const picker = (id, fn) => $(id).addEventListener('change', async e => { const f = [...e.target.files]; e.target.value = ''; if (f.length) await fn(f); });
-picker('#pick', addFiles); picker('#pickdir', addFiles); picker('#pickjson', f => restoreFrom(f[0])); picker('#picklist', importLists);
+picker('#pick', addFiles); picker('#pickdir', addFiles); picker('#pickjson', f => restoreFrom(f[0])); picker('#pickbg', ([f]) => setPhoto(f)); picker('#picklist', importLists);
 picker('#pickimg', async ([f]) => {
   newArt = await makeCover({ mime: f.type, data: new Uint8Array(await f.arrayBuffer()) });
   const box = $('.swap'); if (!newArt) return toast('That picture could not be read');
@@ -1348,6 +1407,7 @@ try {
   const [a, b, c, d, rc, sc, log] = await Promise.all([store.all('songs'), store.all('covers'), store.all('playlists'), store.get('kv', 'settings'), store.get('kv', 'recents'), store.get('kv', 'searches'), store.all('log')]);
   a.forEach(s => { s.composer ??= ''; songs.set(s.id, s); }); b.forEach(x => covers.set(x.id, x)); c.forEach(x => lists.set(x.id, x));
   Object.assign(set, d); recents = rc || []; searches = sc || [];
+  await loadPhoto().catch(() => {}); backdrop();
   const since = Date.now() - 30 * DAY; for (const e of log) if (e.t >= since && e.s >= 30) monthPlays.set(e.id, (monthPlays.get(e.id) || 0) + 1);
   paint(GOLD); index(); await C.init(hooks);
   const source = async id => { const f = C.local.has(id) && await store.get('files', id); return f ? URL.createObjectURL(f) : ready(id) ? C.link(id) : null; };

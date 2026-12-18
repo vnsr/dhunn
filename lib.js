@@ -42,7 +42,7 @@ export function buildIndex(songs) {
   const albums = new Map(), artists = new Map(), composers = new Map(), decades = new Map(), genres = new Map();
   for (const s of songs) {
     if (s.album) group(albums, albumKey(s), s.album, s);
-    for (const n of artistsOf(s)) group(artists, plain(n), n, s);
+    for (const n of artistsOf(s)) if (!/^(various( artists)?|va|unknown artist)$/i.test(n.trim())) group(artists, plain(n), n, s);
     for (const n of composersOf(s)) group(composers, plain(n), n, s);
     for (const n of genresOf(s)) group(genres, plain(n), n, s);
     const d = decadeOf(s.year);

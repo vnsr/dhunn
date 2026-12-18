@@ -40,6 +40,7 @@ Repeat step 6 on each device. For a large collection, open Dhunn on a computer, 
 - **Playlist import** reads Spotify's own data download (`Playlist1.json`, `YourLibrary.json`), Exportify CSV files and M3U playlists. Songs are matched with your library, and you can copy a list of the ones you don't have.
 - **Listening stats**, kept on each device: time listened, top artists and songs, time of day, decades.
 - **Drive mode** with three large buttons, keeping the screen on. **AirPlay** from the player where Safari offers it.
+- **Backgrounds**: the artwork colour of what's playing, a starfield, or a photo of your own (Settings, Appearance).
 - **Edit several songs at once**: select songs in Library, then Edit.
 
 ## How online storage works day to day

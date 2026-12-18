@@ -19,6 +19,7 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<div id="backdrop" aria-hidden="true"></div>
 <div id="app">
   <main id="view" tabindex="-1"></main>
   <header id="bar"></header>
@@ -36,6 +37,7 @@
 <input id="pickdir" type="file" webkitdirectory hidden>
 <input id="pickjson" type="file" hidden accept=".json,application/json">
 <input id="picklist" type="file" multiple hidden accept=".json,.csv,.m3u,.m3u8,application/json,text/csv,audio/x-mpegurl">
+<input id="pickbg" type="file" hidden accept="image/*">
 <input id="pickimg" type="file" hidden accept="image/*">
 <script type="module" src="app.js"></script>
 </body>
